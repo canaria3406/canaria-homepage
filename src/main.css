@@ -81,7 +81,16 @@ h2, p, figure {
     border: 0;
 }
 
-.videobox iframe:focus-visible, .video-fallback:focus-visible {
+/* The player draws its own focus states; a square ring here would be clipped by the rounded box. */
+.videobox iframe:focus-visible {
+    outline: none;
+}
+
+.video-fallback {
+    border-radius: inherit;
+}
+
+.video-fallback:focus-visible {
     outline-color: var(--ink);
     outline-offset: -3px;
 }

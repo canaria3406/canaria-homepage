@@ -29,7 +29,7 @@
     --ui-accent: #3f6285;                     /* focus ring, footer link hover */
     --ui-line: rgba(64, 106, 145, .20);       /* header and menu borders */
     --ui-divider: var(--ui-line);             /* footer bottom rule */
-    --ui-glass: rgba(242, 247, 249, .84);     /* header background */
+    --ui-glass: rgba(242, 247, 249, .72);     /* header background; .72 alpha matches ermiana */
 
     /* Content type (.ui-label, .ui-heading, ...) */
     --ui-ink: #1c2f5a;                        /* headings, titles and numbers */
@@ -97,7 +97,7 @@
     --ui-muted: #bec3cd;
     --ui-accent: #c0c9da;
     --ui-line: rgba(181, 190, 205, .19);
-    --ui-glass: rgba(44, 46, 51, .94);
+    --ui-glass: rgba(44, 46, 51, .80);
     --ui-ink: #e8eaf0;
     --ui-line-strong: rgba(187, 197, 214, .32);
     --ui-tint: #33363d;
