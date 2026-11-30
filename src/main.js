@@ -1,5 +1,6 @@
 const tracks = [
-    { videoId: videoID1, lyrics: { "zh-Hant": lyricZH1, ja: lyric1 } }
+    { videoId: videoID1, lyrics: { "zh-Hant": lyricZH1, ja: lyric1 } },
+    { videoId: videoID2, lyrics: { "zh-Hant": lyricZH2, ja: lyric2 } },
 ];
 
 const lyricViewport = document.querySelector(".bg");
@@ -129,8 +130,8 @@ lyricResizeObserver.observe(lyricList);
 document.fonts.addEventListener("loadingdone", realignActiveLine);
 lyricMotion.addEventListener("change", () => scrollToActiveLine("instant"));
 
-function selectTrack() {
-    currentTrack = tracks[Math.floor(Math.random() * tracks.length)];
+function selectTrack(track) {
+    currentTrack = track;
     const { videoId } = currentTrack;
     videoFallback.href = `https://www.youtube.com/watch?v=${videoId}`;
     const posterUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
@@ -153,7 +154,7 @@ function applyLang(lang) {
 // canaria.js reports the saved choice once the page is parsed, then every change.
 document.addEventListener("canaria:langchange", (event) => applyLang(event.detail.lang));
 
-selectTrack();
+selectTrack(tracks[0]);
 // Without the shared script, show the default lyrics right away.
 if (!window.Canaria) applyLang(currentLang);
 
@@ -171,7 +172,7 @@ window.onYouTubeIframeAPIReady = function () {
             },
             onStateChange({ target, data }) {
                 if (data === YT.PlayerState.ENDED) {
-                    selectTrack();
+                    selectTrack(tracks[Math.floor(Math.random() * tracks.length)]);
                     renderLyrics();
                     target.loadVideoById(currentTrack.videoId);
                 }
