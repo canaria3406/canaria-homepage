@@ -7,8 +7,16 @@ const lyricViewport = document.querySelector(".bg");
 const lyricList = document.createElement("ul");
 lyricViewport.append(lyricList);
 const lyricMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-const LYRIC_MOVE = { duration: 460, easing: "cubic-bezier(.22, .61, .36, 1)" };
-lyricViewport.style.setProperty("--lyric-move-easing", LYRIC_MOVE.easing);
+// Each line moves on its own spring: it starts from rest instead of at full speed, and a cue that
+// arrives mid-move keeps the current speed instead of restarting a curve. A damping ratio of 0.9
+// settles in about half a second without a visible overshoot.
+const LYRIC_SPRING = { stiffness: 140, damping: 21.3, step: 1 / 240 };
+// During playback, the lines behind the move (below the active cue when moving forward) start one
+// step later per line, so the list flows instead of sliding as one block.
+const LYRIC_STAGGER = { step: 40, lines: 4 };
+// A cue change of more than this many lines is a seek: jump straight to the new cue instead of
+// sweeping past every line in between.
+const LYRIC_MAX_SLIDE = 2;
 
 const videoFallback = document.querySelector(".video-fallback");
 const videoPoster = document.createElement("img");
@@ -23,7 +31,13 @@ let currentLang = "zh-Hant";
 let lyrics = [];
 let activeLine = -1;
 let activeTop = 0; // Last translation target; resizes re-align only when the layout moves it.
-let lyricAnimation;
+let lineSprings = []; // Per <li>: the list translation that line is drawn at.
+let lineOffsets = []; // Per <li>: the offset last written, relative to the active line.
+const highlightSpring = createSpring(0); // The active cue's height in px.
+let highlightLineHeight = 1;
+let highlightScale = 1;
+let lyricFrame = 0;
+let lyricFrameTime = 0;
 
 function parseLyrics(source) {
     const lines = [];
@@ -49,6 +63,8 @@ function renderLyrics(time = 0) {
         return item;
     });
     lyricList.replaceChildren(...items);
+    lineSprings = items.map(() => createSpring(0));
+    lineOffsets = items.map(() => 0);
     activeLine = -1;
     scrollToActiveLine("instant");
     syncLyrics(time, "instant");
@@ -61,38 +77,117 @@ function getActiveTop() {
     // Centering (not bottom-aligning) keeps wrapped cues from hiding the previous line.
     const anchorTop = parseFloat(getComputedStyle(lyricList).paddingTop) || 0;
     const cueHeight = parseFloat(getComputedStyle(current).minHeight) || 0;
-    // The shared translation cancels out; fractional coordinates avoid rounded-pixel jumps.
+    // The shared translation cancels out, and the cue's own stagger offset is left out so only its
+    // place in the layout counts. Fractional coordinates avoid rounded-pixel jumps.
     const cue = current.getBoundingClientRect();
     const list = lyricList.getBoundingClientRect();
-    return Math.max(0, cue.top - list.top - anchorTop + (cue.height - cueHeight) / 2);
+    const cueTop = cue.top - list.top - (lineOffsets[activeLine] || 0);
+    return Math.max(0, cueTop - anchorTop + (cue.height - cueHeight) / 2);
 }
 
-function updateLyricHighlight() {
+function createSpring(value) {
+    return { value, velocity: 0, target: value, nextTarget: null, nextAt: 0 };
+}
+
+function snapSpring(spring, value) {
+    spring.value = spring.target = value;
+    spring.velocity = 0;
+    spring.nextTarget = null;
+}
+
+// Advances a spring by dt seconds and reports whether it is still moving.
+function stepSpring(spring, dt, now) {
+    if (spring.nextTarget !== null && now >= spring.nextAt) {
+        spring.target = spring.nextTarget;
+        spring.nextTarget = null;
+    }
+    // Semi-implicit Euler in small substeps stays stable and close to the exact curve at any frame rate.
+    const steps = Math.ceil(dt / LYRIC_SPRING.step);
+    const h = dt / steps;
+    for (let i = 0; i < steps; i++) {
+        spring.velocity += (LYRIC_SPRING.stiffness * (spring.target - spring.value)
+            - LYRIC_SPRING.damping * spring.velocity) * h;
+        spring.value += spring.velocity * h;
+    }
+    if (Math.abs(spring.target - spring.value) < .05 && Math.abs(spring.velocity) < 1) {
+        spring.value = spring.target;
+        spring.velocity = 0;
+    }
+    return spring.nextTarget !== null || spring.value !== spring.target;
+}
+
+// The list carries the active cue's position; only lines that lag behind it get their own offset.
+function applyLyricPositions() {
+    const items = lyricList.children;
+    const reference = lineSprings[Math.max(activeLine, 0)]?.value ?? 0;
+    lyricList.style.transform = `translate3d(0, ${-reference}px, 0)`;
+    lineSprings.forEach((spring, i) => {
+        const offset = Math.abs(reference - spring.value) < .01 ? 0 : reference - spring.value;
+        if (offset === lineOffsets[i]) return;
+        lineOffsets[i] = offset;
+        items[i].style.transform = offset ? `translate3d(0, ${offset}px, 0)` : "";
+    });
+    const scale = highlightSpring.value / highlightLineHeight;
+    if (scale !== highlightScale) {
+        highlightScale = scale;
+        lyricViewport.style.setProperty("--lyric-highlight-scale", scale);
+    }
+}
+
+function runLyricFrame(now) {
+    const dt = Math.max(0, now - lyricFrameTime) / 1000;
+    lyricFrameTime = now;
+    const springs = [...lineSprings, highlightSpring];
+    let moving = false;
+    // After a long stall (e.g. a hidden tab), finish the move instead of replaying it late.
+    if (dt > .25) springs.forEach((spring) => snapSpring(spring, spring.nextTarget ?? spring.target));
+    else for (const spring of springs) moving = stepSpring(spring, dt, now) || moving;
+    applyLyricPositions();
+    lyricFrame = moving ? requestAnimationFrame(runLyricFrame) : 0;
+}
+
+function startLyricFrames() {
+    if (lyricFrame) return;
+    lyricFrameTime = performance.now();
+    lyricFrame = requestAnimationFrame(runLyricFrame);
+}
+
+// The highlight stays on the anchor slot and resizes to a wrapped cue on its own spring, which
+// starts with the active cue's move so the two stay in step.
+function updateLyricHighlight(instant) {
     const current = lyricList.children[activeLine];
+    const wasShown = lyricViewport.classList.contains("has-active-line");
     lyricViewport.classList.toggle("has-active-line", Boolean(current));
-    if (current) {
-        const lineHeight = parseFloat(getComputedStyle(current).minHeight) || current.offsetHeight || 1;
-        lyricViewport.style.setProperty("--lyric-highlight-scale", current.getBoundingClientRect().height / lineHeight);
-    }
+    if (!current) return;
+    highlightLineHeight = parseFloat(getComputedStyle(current).minHeight) || current.offsetHeight || 1;
+    const height = current.getBoundingClientRect().height;
+    // A highlight that is fading in starts at its final size.
+    if (instant || !wasShown) snapSpring(highlightSpring, height);
+    else highlightSpring.target = height;
 }
 
-function scrollToActiveLine(behavior) {
+function scrollToActiveLine(behavior, previousLine = activeLine) {
     const top = getActiveTop();
-    const animate = behavior !== "instant" && !lyricMotion.matches && Math.abs(top - activeTop) >= 1;
-    // Retarget from the visible position so a fast cue can continue an unfinished animation.
-    const from = animate ? getComputedStyle(lyricList).transform : null;
-    lyricAnimation?.cancel();
-    lyricAnimation = null;
+    const instant = behavior === "instant" || lyricMotion.matches || document.hidden
+        || Math.abs(activeLine - previousLine) > LYRIC_MAX_SLIDE;
+    const direction = Math.sign(top - activeTop);
+    const now = performance.now();
     activeTop = top;
-    const transform = `translate3d(0, ${-top}px, 0)`;
-    lyricList.style.transform = transform;
-    // Resize the highlight with the list's timing, or instantly when the list jumps. Only wrapped
-    // cues change its scale, so single-line cues are unaffected.
-    lyricViewport.style.setProperty("--lyric-move-duration", animate ? `${LYRIC_MOVE.duration}ms` : "0s");
-    updateLyricHighlight();
-    if (animate) {
-        lyricAnimation = lyricList.animate([{ transform: from }, { transform }], LYRIC_MOVE);
-    }
+    lineSprings.forEach((spring, i) => {
+        if (instant) return snapSpring(spring, top);
+        // How many lines this one trails the active cue by, in the direction of the move.
+        const behind = (i - activeLine) * direction;
+        if (behind > 0) {
+            spring.nextTarget = top;
+            spring.nextAt = now + Math.min(behind, LYRIC_STAGGER.lines) * LYRIC_STAGGER.step;
+        } else {
+            spring.target = top;
+            spring.nextTarget = null;
+        }
+    });
+    updateLyricHighlight(instant);
+    applyLyricPositions();
+    if (!instant) startLyricFrames();
 }
 
 function syncLyrics(time, behavior = "auto") {
@@ -104,7 +199,8 @@ function syncLyrics(time, behavior = "auto") {
     }
     if (nextLine === activeLine) return;
 
-    const previous = lyricList.children[activeLine];
+    const previousLine = activeLine;
+    const previous = lyricList.children[previousLine];
     previous?.classList.remove("active");
     previous?.removeAttribute("aria-current");
     activeLine = nextLine;
@@ -112,15 +208,16 @@ function syncLyrics(time, behavior = "auto") {
     const current = lyricList.children[activeLine];
     current?.classList.add("active");
     current?.setAttribute("aria-current", "true");
-    scrollToActiveLine(behavior);
+    scrollToActiveLine(behavior, previousLine);
 }
 
 // syncLyrics only scrolls when the cue changes, so re-align when the layout moves the active cue
-// (e.g. lines above it re-wrap), even while paused. Comparing with the last target leaves the
-// cue-change animation alone.
+// (e.g. lines above it re-wrap) or changes its height, even while paused. Comparing with the last
+// targets leaves the cue-change animation alone.
 function realignActiveLine() {
-    if (Math.abs(getActiveTop() - activeTop) >= 1) scrollToActiveLine("instant");
-    else updateLyricHighlight();
+    const current = lyricList.children[activeLine];
+    const resized = current && Math.abs(current.getBoundingClientRect().height - highlightSpring.target) >= .5;
+    if (resized || Math.abs(getActiveTop() - activeTop) >= 1) scrollToActiveLine("instant");
 }
 
 const lyricResizeObserver = new ResizeObserver(realignActiveLine);

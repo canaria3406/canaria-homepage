@@ -162,9 +162,9 @@ h2, p, figure {
     border-radius: 6px;
     background: var(--tint);
     opacity: 0;
+    /* main.js updates the scale every frame so a wrapped cue's highlight resizes in step with the list. */
     transform: scaleY(var(--lyric-highlight-scale, 1));
-    /* main.js sets the timing so a wrapped cue's highlight resizes in step with the list's move. */
-    transition: opacity .2s ease, transform var(--lyric-move-duration, 0s) var(--lyric-move-easing, ease);
+    transition: opacity .2s ease;
     pointer-events: none;
 }
 
@@ -192,7 +192,8 @@ h2, p, figure {
     font-weight: 500;
     line-height: 1.5;
     overflow-wrap: anywhere;
-    transition: color .26s ease;
+    /* About as long as a line takes to slide into the highlight, so the color change keeps pace. */
+    transition: color .4s ease;
 }
 
 .bg li.active {
