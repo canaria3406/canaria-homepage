@@ -123,7 +123,7 @@ h2, p, figure {
     border: 1px solid var(--line-strong);
     border-radius: 999px;
     background: var(--surface);
-    font-size: .9rem;
+    font-size: .875rem;
     font-weight: 650;
 }
 
@@ -187,7 +187,8 @@ h2, p, figure {
     padding: .4rem .65rem;
     border-radius: 6px;
     color: var(--muted);
-    font-size: .88rem;
+    /* rem like the scroller's row heights, so text and rows scale together with the reader's default size. */
+    font-size: .875rem;
     /* Keep wrapping stable when the active cue changes. */
     font-weight: 500;
     line-height: 1.5;
@@ -289,21 +290,26 @@ h2, p, figure {
     padding-top: 24px;
 }
 
+/* No gap under the label, so it reads as the title's kicker rather than floating between art and title.
+   The size tracks the card's width: 24px while the card is phone-narrow (stacked, or two narrow
+   columns up to ~960px), 30px once the shell is full width. */
 .project-feature h2 {
     grid-area: 2 / 1;
-    margin-top: 6px;
     color: var(--ui-ink);
-    font-size: 30px;
+    font-size: clamp(24px, 2.5vw, 30px);
     font-weight: 650;
     line-height: 1.25;
     letter-spacing: -.03em;
 }
 
+/* Summaries use text-wrap: pretty so a wrap never leaves one character alone on the last line
+   (e.g. 購買策 / 略). Browsers without it wrap as before. */
 .project-feature-body > p {
     margin-block: 10px 22px;
     color: var(--muted);
     font-size: 14px;
     line-height: 1.8;
+    text-wrap: pretty;
 }
 
 /* Numbers and labels stay on one line, like a footnote under the summary. It sits at the
@@ -313,6 +319,16 @@ h2, p, figure {
     margin-top: auto;
     padding-top: 18px;
     border-top: 1px solid var(--ui-panel-line);
+}
+
+/* canaria.css sizes inline stats at .78rem / .9rem (12.48px / 14.4px). Stay in rem like their gaps,
+   but on steps that land on whole pixels at the default 16px: 12px and 14px. */
+.project-stats > * {
+    font-size: .75rem;
+}
+
+.project-stats strong {
+    font-size: .875rem;
 }
 
 .project-list {
@@ -363,6 +379,7 @@ h2, p, figure {
     color: var(--muted);
     font-size: 13px;
     line-height: 1.7;
+    text-wrap: pretty;
 }
 
 .project-row .project-arrow {
@@ -461,6 +478,12 @@ h2, p, figure {
 
     .project-row {
         padding-inline: 20px;
+    }
+
+    /* The footer is a panel too: keep it one step rounder than the 16px cards, as on desktop (22/26),
+       which also matches the header's 20px. */
+    .site-footer {
+        border-radius: 20px;
     }
 
     .footer-bottom {
