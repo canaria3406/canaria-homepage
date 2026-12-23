@@ -13,6 +13,9 @@ const lyricMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 // The whole curve is worked out when the cue changes and played as a transform animation, so the
 // browser can keep it smooth while the page is busy (e.g. with the video player).
 const LYRIC_SPRING = { stiffness: 140, damping: 21.3, step: 1 / 240, stepsPerFrame: 4, maxFrames: 180 };
+// Start the move just before the cue. The spring crosses halfway after 131 ms, plus a frame
+// to start painting. This is wall time, so convert it to video time at the current speed.
+const LYRIC_LEAD = 0.15;
 // During playback, the lines behind the move (below the active cue when moving forward) start one
 // step later per line, so the list flows instead of sliding as one block.
 const LYRIC_STAGGER = { step: 40, lines: 4 };
@@ -52,6 +55,7 @@ let currentTrack;
 // The lyric language comes from the shared language menu (canaria.js, data-lang-scope="content").
 let currentLang = "zh-Hant";
 let lyrics = [];
+let lyricTime = 0; // Keep the same position when rebuilding the list in another language.
 let activeLine = -1;
 let activeTop = 0; // Last translation target; resizes re-align only when the layout moves it.
 let lineMoves = new Map(); // <li> → its running move, as an offset in px from its settled place.
@@ -199,11 +203,12 @@ function scrollToActiveLine(behavior, previousLine = activeLine) {
 
 function syncLyrics(time, behavior = "auto") {
     if (!Number.isFinite(time)) return;
+    lyricTime = time;
 
-    let nextLine = lyrics.length - 1;
-    while (nextLine >= 0 && lyrics[nextLine].time > time) {
-        nextLine--;
-    }
+    // Most frames stay within the same cue. Walk in either direction for playback and seeks.
+    let nextLine = activeLine;
+    while (nextLine >= 0 && lyrics[nextLine].time > time) nextLine--;
+    while (lyrics[nextLine + 1]?.time <= time) nextLine++;
     if (nextLine === activeLine) return;
 
     const previousLine = activeLine;
@@ -252,7 +257,7 @@ videoPoster.addEventListener("load", () => {
 function applyLang(lang) {
     if (!currentTrack.lyrics[lang]) return;
     currentLang = lang;
-    renderLyrics(player?.getCurrentTime?.() ?? 0);
+    renderLyrics(lyricTime);
 }
 
 // canaria.js reports the saved choice once the page is parsed, then every change.
@@ -263,6 +268,20 @@ selectTrack(tracks[0]);
 if (!window.Canaria) applyLang(currentLang);
 
 window.onYouTubeIframeAPIReady = function () {
+    let frame = null;
+    let pausedTimer;
+    function stopLyricSync() {
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = null;
+        clearInterval(pausedTimer);
+    }
+
+    function syncPlayingLyrics() {
+        const lead = lyricMotion.matches ? 0 : LYRIC_LEAD * player.getPlaybackRate();
+        syncLyrics(player.getCurrentTime() + lead);
+        frame = requestAnimationFrame(syncPlayingLyrics);
+    }
+
     player = new YT.Player("ytplayer", {
         videoId: currentTrack.videoId,
         // rel: 0 limits related videos (pause and end screens) to the playing video's channel.
@@ -272,10 +291,17 @@ window.onYouTubeIframeAPIReady = function () {
                 target.getIframe().classList.add("player-ready");
                 videoFallback.hidden = true;
                 target.playVideo();
-                setInterval(() => syncLyrics(target.getCurrentTime()), 100);
             },
             onStateChange({ target, data }) {
-                if (data === YT.PlayerState.ENDED) {
+                stopLyricSync();
+                if (data === YT.PlayerState.PLAYING) {
+                    syncPlayingLyrics();
+                } else if (data === YT.PlayerState.PAUSED) {
+                    // Seeking while paused can change the time without another state event.
+                    const syncPaused = () => syncLyrics(target.getCurrentTime(), "instant");
+                    syncPaused();
+                    pausedTimer = setInterval(syncPaused, 200);
+                } else if (data === YT.PlayerState.ENDED) {
                     selectTrack(tracks[Math.floor(Math.random() * tracks.length)]);
                     renderLyrics();
                     target.loadVideoById(currentTrack.videoId);
@@ -289,6 +315,7 @@ window.onYouTubeIframeAPIReady = function () {
                 }
             },
             onError({ target }) {
+                stopLyricSync();
                 target.getIframe().classList.remove("player-ready");
                 videoFallback.hidden = false;
             }
