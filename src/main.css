@@ -13,10 +13,21 @@
     --hover: #d3e7ef;
     --row-hover: rgba(46, 72, 113, .045);
     --line-strong: rgba(64, 106, 145, .36);
-    --glow: rgba(75, 140, 186, .17);
     --shadow: 0 24px 65px rgba(72, 103, 131, .20);
     --video-surface: var(--blue);
     --video-glow: var(--sky);
+
+    /* Clear glass: low-alpha panels over the fixed color field in body::before. */
+    --field-a: rgba(108, 176, 222, .42);
+    --field-b: rgba(142, 158, 232, .30);
+    --field-c: rgba(120, 208, 205, .30);
+    --ui-glass: rgba(255, 255, 255, .38);
+    --ui-panel-bg: linear-gradient(135deg, rgba(255, 255, 255, .50), rgba(255, 255, 255, .20));
+    --ui-panel-line: rgba(46, 72, 113, .13);
+    --ui-panel-inset: rgba(255, 255, 255, .75);
+    --ui-panel-shadow: 0 12px 36px rgba(46, 72, 113, .06);
+    --ui-panel-blur: blur(20px) saturate(1.4);
+    --ui-action-bg: rgba(255, 255, 255, .40);
 }
 
 :root[data-theme="dark"] {
@@ -24,10 +35,18 @@
     --hover: #3c4048;
     --row-hover: rgba(255, 255, 255, .04);
     --line-strong: rgba(187, 197, 214, .32);
-    --glow: transparent;
     --shadow: 0 24px 65px rgba(32, 34, 40, .56);
     --video-surface: #30343c;
     --video-glow: rgba(145, 157, 179, .25);
+    --field-a: rgba(84, 128, 178, .30);
+    --field-b: rgba(112, 104, 176, .22);
+    --field-c: rgba(66, 138, 146, .20);
+    --ui-glass: rgba(38, 41, 48, .50);
+    --ui-panel-bg: linear-gradient(135deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .025));
+    --ui-panel-line: rgba(255, 255, 255, .10);
+    --ui-panel-inset: rgba(255, 255, 255, .08);
+    --ui-panel-shadow: 0 12px 36px rgba(12, 14, 18, .22);
+    --ui-action-bg: rgba(255, 255, 255, .05);
 }
 
 html {
@@ -37,7 +56,20 @@ html {
 /* Font family and rhythm come from canaria.css. */
 body {
     color: var(--ink);
-    background: radial-gradient(ellipse 48rem 38rem at 10% 6rem, var(--glow), transparent), var(--paper);
+    background: var(--paper);
+}
+
+/* Stays put while the page scrolls, so the color moves behind the glass. */
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background:
+        radial-gradient(ellipse 50% 60% at 12% 15%, var(--field-a), transparent),
+        radial-gradient(ellipse 48% 62% at 92% 45%, var(--field-b), transparent),
+        radial-gradient(ellipse 55% 50% at 35% 100%, var(--field-c), transparent);
+    pointer-events: none;
 }
 
 h2, p, figure {
@@ -226,6 +258,72 @@ h2, p, figure {
     transform: translateY(.25rem);
 }
 
+/* ---------- Profile ----------
+   Same panel, gap and columns as the project cards below, so the text lines up with the project list. */
+.profile {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    column-gap: 24px;
+    margin-bottom: 24px;
+    overflow: hidden;
+}
+
+/* The portrait is cut off at the shoulders, so it stands on the panel's bottom edge. */
+.profile-art {
+    align-self: end;
+    display: grid;
+    justify-items: center;
+    padding: 24px 28px 0;
+    opacity: .8;
+}
+
+/* 138px pixel art: show it at 2x so the pixels stay even. Phone screens are dense enough for 160px. */
+.profile-art img {
+    display: block;
+    width: 276px;
+    height: auto;
+    margin-bottom: -2px; /* The last pixel row is transparent. */
+    image-rendering: pixelated;
+}
+
+.profile-body {
+    padding: 28px 28px 28px 29px; /* 28px plus the list panel's 1px border */
+}
+
+.profile .ui-label {
+    margin: 0;
+}
+
+/* Same type sizes as the ermiana card. Kana fill more of the line than lowercase Latin does,
+   so the margin makes the gap under the label look the same there. */
+.profile .ui-heading {
+    margin-top: 5px;
+    font-size: clamp(24px, 2.5vw, 30px);
+    font-weight: 650;
+    line-height: 1.25;
+}
+
+.profile small {
+    margin-left: 4px;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: normal;
+}
+
+.profile .ui-lede {
+    margin-top: 10px;
+    font-size: 14px;
+    line-height: 1.8;
+    text-wrap: pretty;
+}
+
+/* Each span is one phrase: a sentence that does not fit on one line breaks between its phrases. */
+.profile .ui-lede span {
+    display: inline-block;
+}
+
 /* ---------- Projects ----------
    Sizes follow canaria.css's content type: one large title, small muted copy, hairline rules. */
 .details {
@@ -243,6 +341,17 @@ h2, p, figure {
     flex-direction: column;
     min-width: 0;
     padding: 28px;
+}
+
+/* Same hover as .project-row: a light tint, without the shared panel's darker border and shadow.
+   The tint is an inset shadow because the panel's gradient background cannot transition. */
+.project-feature:is(:hover, :focus-visible) {
+    border-color: var(--ui-panel-line);
+    box-shadow: var(--ui-panel-shadow), inset 0 1px 0 var(--ui-panel-inset);
+}
+
+.project-feature:hover {
+    box-shadow: var(--ui-panel-shadow), inset 0 1px 0 var(--ui-panel-inset), inset 0 0 0 100vmax var(--row-hover);
 }
 
 .project-art {
@@ -441,6 +550,14 @@ h2, p, figure {
         --lyric-anchor-height: 7.5rem;
     }
 
+    .profile {
+        margin-bottom: 16px;
+    }
+
+    .profile-art {
+        padding-inline: 0;
+    }
+
     .projects {
         grid-template-columns: minmax(0, 1fr);
         gap: 16px;
@@ -448,6 +565,51 @@ h2, p, figure {
 
     .project-list {
         grid-auto-rows: auto;
+    }
+}
+
+/* Tablets and small windows: two cards side by side are cramped and one stacked card is mostly
+   banner. Lay the feature card out like the profile (art left, text right) and the list as 2 x 2. */
+@media (min-width: 681px) and (max-width: 960px) {
+    .projects {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .project-feature {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: center;
+        column-gap: 28px;
+    }
+
+    /* Left paddings put all three cards' right-hand text on one line, 29px past the center. */
+    .profile-body {
+        padding-left: 17px;
+    }
+
+    .project-feature-body {
+        padding: 0 0 0 15px;
+    }
+
+    .project-feature-body > p {
+        margin-bottom: 16px;
+    }
+
+    .project-stats {
+        padding-top: 14px;
+    }
+
+    .project-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-auto-rows: 1fr;
+    }
+
+    .project-list li:nth-child(2) {
+        border-top: 0;
+    }
+
+    .project-list li:nth-child(even) {
+        border-left: 1px solid var(--ui-panel-line);
     }
 }
 
@@ -462,6 +624,31 @@ h2, p, figure {
 
     .hero {
         --header-offset: 76px;
+    }
+
+    /* The portrait sits faded in the bottom right corner, its edge slightly under the text. */
+    .profile {
+        position: relative;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .profile-art {
+        position: absolute;
+        right: -8px; /* The image has its own transparent edge. */
+        bottom: 0;
+        padding: 0;
+        opacity: .65;
+    }
+
+    .profile-art img {
+        width: 160px;
+        margin-bottom: -1px;
+    }
+
+    .profile-body {
+        position: relative;
+        /* Right side: keep 214px for the longest phrase (210px), and up to 150px clear for the portrait. */
+        padding: 28px clamp(92px, 100% - 234px, 150px) 18px 20px;
     }
 
     .project-feature {
