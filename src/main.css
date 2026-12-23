@@ -775,3 +775,14 @@ h2, p, figure {
         transform: none;
     }
 }
+
+/* Backdrop blur is redrawn on every scrolled frame, and one per panel makes Android phones stutter. The
+   panels only have the soft glows behind them, so they look the same without it. The header keeps its
+   blur, as content passes under it. iOS (the only one with -webkit-touch-callout) keeps them all. */
+@media (hover: none) and (pointer: coarse) {
+    @supports not (-webkit-touch-callout: none) {
+        :root {
+            --ui-panel-blur: none;
+        }
+    }
+}
