@@ -7,6 +7,8 @@
  *
  *   theme          always sets <html data-theme>; wires every [data-theme-toggle] button.
  *                  Optional labels: data-label-to-dark / data-label-to-light on the button.
+ *                  The choice is shared by canaria.cc and all its subdomains through a cookie;
+ *                  on any other host it stays in that site's localStorage.
  *   page language  <html data-langs="zh-Hant zh-Hans ja en"> picks a language from ?lang=,
  *                  the saved choice or the browser, and sets <html lang> before the first paint.
  *                  The choice is saved under <html data-lang-storage> (default "lang").
@@ -183,19 +185,54 @@
     const systemTheme = () => (systemDark && systemDark.matches ? 'dark' : 'light');
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
 
-    let themePreference = storage.get(THEME_KEY);
-    if (!isTheme(themePreference)) {
-        themePreference = null;
-        for (const key of LEGACY_THEME_KEYS) {
-            const legacy = storage.get(key);
-            if (legacy === null) continue;
-            if (isTheme(legacy) && !themePreference) {
-                themePreference = legacy;
-                storage.set(THEME_KEY, legacy);
-            }
-            storage.remove(key);
-        }
+    // localStorage is separate for each subdomain, so on canaria.cc the choice lives in a cookie for
+    // the whole domain. Safari keeps such cookies for 7 days; saving again on each visit renews them.
+    const SHARED_DOMAIN = 'canaria.cc';
+    const THEME_COOKIE = 'canaria-theme';
+    const onSharedDomain = location.hostname === SHARED_DOMAIN || location.hostname.endsWith(`.${SHARED_DOMAIN}`);
+
+    function readThemeCookie() {
+        try {
+            const pair = document.cookie.split('; ').find((item) => item.startsWith(`${THEME_COOKIE}=`));
+            const value = pair && pair.slice(THEME_COOKIE.length + 1);
+            return isTheme(value) ? value : null;
+        } catch { return null; }
     }
+    function writeThemeCookie(theme) {
+        const secure = location.protocol === 'https:' ? '; Secure' : '';
+        try {
+            document.cookie = `${THEME_COOKIE}=${theme || ''}; Domain=${SHARED_DOMAIN}; Path=/; Max-Age=${theme ? 31536000 : 0}; SameSite=Lax${secure}`;
+        } catch { /* cookies unavailable */ }
+    }
+
+    function readTheme() {
+        const shared = onSharedDomain ? readThemeCookie() : null;
+        if (shared) return shared;
+        const own = storage.get(THEME_KEY);
+        return isTheme(own) ? own : null;
+    }
+    // Keeps the localStorage copy only where the cookie is not available.
+    function saveTheme(theme) {
+        if (onSharedDomain) {
+            writeThemeCookie(theme);
+            if (readThemeCookie() === theme) {
+                storage.remove(THEME_KEY);
+                return;
+            }
+        }
+        if (theme) storage.set(THEME_KEY, theme);
+        else storage.remove(THEME_KEY);
+    }
+
+    let themePreference = readTheme();
+    for (const key of LEGACY_THEME_KEYS) {
+        const legacy = storage.get(key);
+        if (legacy === null) continue;
+        if (isTheme(legacy) && !themePreference) themePreference = legacy;
+        storage.remove(key);
+    }
+    // Moves a choice saved by an earlier version into the cookie, or renews the cookie.
+    if (themePreference) saveTheme(themePreference);
 
     function applyTheme() {
         const theme = themePreference || systemTheme();
@@ -224,20 +261,34 @@
     function setTheme(theme) {
         const before = root.getAttribute('data-theme');
         themePreference = isTheme(theme) && theme !== systemTheme() ? theme : null;
-        if (themePreference) storage.set(THEME_KEY, themePreference);
-        else storage.remove(THEME_KEY);
+        saveTheme(themePreference);
+        refreshTheme(before);
+    }
+
+    function refreshTheme(before = root.getAttribute('data-theme')) {
         const after = applyTheme();
         if (after !== before) emit('canaria:themechange', { theme: after });
     }
 
     applyTheme();
 
+    // Pick up a choice made on another canaria.cc site when the visitor comes back to this page.
+    const syncTheme = () => {
+        const saved = readTheme();
+        if (saved === themePreference) return;
+        themePreference = saved;
+        refreshTheme();
+    };
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') syncTheme();
+    });
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted) syncTheme();
+    });
+    window.addEventListener('focus', syncTheme);
+
     if (systemDark) {
-        const followSystem = () => {
-            const before = root.getAttribute('data-theme');
-            const after = applyTheme();
-            if (after !== before) emit('canaria:themechange', { theme: after });
-        };
+        const followSystem = () => refreshTheme();
         if (systemDark.addEventListener) systemDark.addEventListener('change', followSystem);
         else if (systemDark.addListener) systemDark.addListener(followSystem);
     }
