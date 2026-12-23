@@ -10,13 +10,36 @@ const lyricMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 // Each line moves on its own spring: it starts from rest instead of at full speed, and a cue that
 // arrives mid-move keeps the current speed instead of restarting a curve. A damping ratio of 0.9
 // settles in about half a second without a visible overshoot.
-const LYRIC_SPRING = { stiffness: 140, damping: 21.3, step: 1 / 240 };
+// The whole curve is worked out when the cue changes and played as a transform animation, so the
+// browser can keep it smooth while the page is busy (e.g. with the video player).
+const LYRIC_SPRING = { stiffness: 140, damping: 21.3, step: 1 / 240, stepsPerFrame: 4, maxFrames: 180 };
 // During playback, the lines behind the move (below the active cue when moving forward) start one
 // step later per line, so the list flows instead of sliding as one block.
 const LYRIC_STAGGER = { step: 40, lines: 4 };
 // A cue change of more than this many lines is a seek: jump straight to the new cue instead of
 // sweeping past every line in between.
 const LYRIC_MAX_SLIDE = 2;
+// Only lines this close to the active cue can be seen during a move; the rest jump into place unseen.
+const LYRIC_MOVE_RANGE = 7;
+
+// Some in-app browsers (e.g. Facebook on iOS) resize svh with their toolbar, which would move the page
+// mid-scroll. On touch devices, keep the hero's height once the reader has scrolled, until the width
+// changes (rotation, split view).
+const hero = document.querySelector(".hero");
+if (window.matchMedia("(hover: none) and (pointer: coarse)").matches) {
+    let heroWidth = 0;
+    let hasScrolled = false;
+    const lockHeroHeight = () => {
+        hasScrolled ||= window.scrollY > 0;
+        if (hasScrolled && window.innerWidth === heroWidth) return;
+        heroWidth = window.innerWidth;
+        hero.style.minHeight = "";
+        hero.style.minHeight = getComputedStyle(hero).minHeight;
+    };
+    lockHeroHeight();
+    window.addEventListener("resize", lockHeroHeight);
+    window.addEventListener("scroll", () => { hasScrolled = true; }, { once: true, passive: true });
+}
 
 const videoFallback = document.querySelector(".video-fallback");
 const videoPoster = document.createElement("img");
@@ -31,13 +54,9 @@ let currentLang = "zh-Hant";
 let lyrics = [];
 let activeLine = -1;
 let activeTop = 0; // Last translation target; resizes re-align only when the layout moves it.
-let lineSprings = []; // Per <li>: the list translation that line is drawn at.
-let lineOffsets = []; // Per <li>: the offset last written, relative to the active line.
-const highlightSpring = createSpring(0); // The active cue's height in px.
-let highlightLineHeight = 1;
-let highlightScale = 1;
-let lyricFrame = 0;
-let lyricFrameTime = 0;
+let lineMoves = new Map(); // <li> → its running move, as an offset in px from its settled place.
+let highlightMove = null; // The highlight's running move, as its height in px.
+let highlightHeight = 0; // The height the highlight settles at.
 
 function parseLyrics(source) {
     const lines = [];
@@ -63,8 +82,8 @@ function renderLyrics(time = 0) {
         return item;
     });
     lyricList.replaceChildren(...items);
-    lineSprings = items.map(() => createSpring(0));
-    lineOffsets = items.map(() => 0);
+    lineMoves.forEach(({ animation }) => animation.cancel());
+    lineMoves.clear();
     activeLine = -1;
     scrollToActiveLine("instant");
     syncLyrics(time, "instant");
@@ -77,79 +96,53 @@ function getActiveTop() {
     // Centering (not bottom-aligning) keeps wrapped cues from hiding the previous line.
     const anchorTop = parseFloat(getComputedStyle(lyricList).paddingTop) || 0;
     const cueHeight = parseFloat(getComputedStyle(current).minHeight) || 0;
-    // The shared translation cancels out, and the cue's own stagger offset is left out so only its
+    // The shared translation cancels out, and the cue's own running move is left out so only its
     // place in the layout counts. Fractional coordinates avoid rounded-pixel jumps.
     const cue = current.getBoundingClientRect();
     const list = lyricList.getBoundingClientRect();
-    const cueTop = cue.top - list.top - (lineOffsets[activeLine] || 0);
+    const transform = lineMoves.has(current) ? getComputedStyle(current).transform : "none";
+    const offset = transform === "none" ? 0 : new DOMMatrixReadOnly(transform).m42;
+    const cueTop = cue.top - list.top - offset;
     return Math.max(0, cueTop - anchorTop + (cue.height - cueHeight) / 2);
 }
 
-function createSpring(value) {
-    return { value, velocity: 0, target: value, nextTarget: null, nextAt: 0 };
+// Returns the spring's { value, velocity } once per 1/60 s until it settles. It heads for `from`
+// during the delay (ms), then for `to`.
+function getSpringPath({ value, velocity }, from, to, delay = 0) {
+    const { stiffness, damping, step, stepsPerFrame, maxFrames } = LYRIC_SPRING;
+    const path = [{ value, velocity }];
+    for (let i = 0; path.length < maxFrames; i++) {
+        const waiting = i * step * 1000 < delay;
+        // Semi-implicit Euler in small steps stays stable and close to the exact curve.
+        velocity += (stiffness * ((waiting ? from : to) - value) - damping * velocity) * step;
+        value += velocity * step;
+        if ((i + 1) % stepsPerFrame) continue;
+        path.push({ value, velocity });
+        if (!waiting && Math.abs(to - value) < .05 && Math.abs(velocity) < 1) break;
+    }
+    path.push({ value: to, velocity: 0 });
+    return path;
 }
 
-function snapSpring(spring, value) {
-    spring.value = spring.target = value;
-    spring.velocity = 0;
-    spring.nextTarget = null;
-}
-
-// Advances a spring by dt seconds and reports whether it is still moving.
-function stepSpring(spring, dt, now) {
-    if (spring.nextTarget !== null && now >= spring.nextAt) {
-        spring.target = spring.nextTarget;
-        spring.nextTarget = null;
-    }
-    // Semi-implicit Euler in small substeps stays stable and close to the exact curve at any frame rate.
-    const steps = Math.ceil(dt / LYRIC_SPRING.step);
-    const h = dt / steps;
-    for (let i = 0; i < steps; i++) {
-        spring.velocity += (LYRIC_SPRING.stiffness * (spring.target - spring.value)
-            - LYRIC_SPRING.damping * spring.velocity) * h;
-        spring.value += spring.velocity * h;
-    }
-    if (Math.abs(spring.target - spring.value) < .05 && Math.abs(spring.velocity) < 1) {
-        spring.value = spring.target;
-        spring.velocity = 0;
-    }
-    return spring.nextTarget !== null || spring.value !== spring.target;
-}
-
-// The list carries the active cue's position; only lines that lag behind it get their own offset.
-function applyLyricPositions() {
-    const items = lyricList.children;
-    const reference = lineSprings[Math.max(activeLine, 0)]?.value ?? 0;
-    lyricList.style.transform = `translate3d(0, ${-reference}px, 0)`;
-    lineSprings.forEach((spring, i) => {
-        const offset = Math.abs(reference - spring.value) < .01 ? 0 : reference - spring.value;
-        if (offset === lineOffsets[i]) return;
-        lineOffsets[i] = offset;
-        items[i].style.transform = offset ? `translate3d(0, ${offset}px, 0)` : "";
+function playMove(element, path, toTransform, options) {
+    const animation = element.animate(path.map(({ value }) => ({ transform: toTransform(value) })), {
+        duration: (path.length - 1) * LYRIC_SPRING.step * LYRIC_SPRING.stepsPerFrame * 1000,
+        ...options
     });
-    const scale = highlightSpring.value / highlightLineHeight;
-    if (scale !== highlightScale) {
-        highlightScale = scale;
-        lyricViewport.style.setProperty("--lyric-highlight-scale", scale);
-    }
+    return { animation, path };
 }
 
-function runLyricFrame(now) {
-    const dt = Math.max(0, now - lyricFrameTime) / 1000;
-    lyricFrameTime = now;
-    const springs = [...lineSprings, highlightSpring];
-    let moving = false;
-    // After a long stall (e.g. a hidden tab), finish the move instead of replaying it late.
-    if (dt > .25) springs.forEach((spring) => snapSpring(spring, spring.nextTarget ?? spring.target));
-    else for (const spring of springs) moving = stepSpring(spring, dt, now) || moving;
-    applyLyricPositions();
-    lyricFrame = moving ? requestAnimationFrame(runLyricFrame) : 0;
-}
-
-function startLyricFrames() {
-    if (lyricFrame) return;
-    lyricFrameTime = performance.now();
-    lyricFrame = requestAnimationFrame(runLyricFrame);
+// Where a move is right now, so the next one can continue from it; `rest` when none is running.
+function getMoveState(move, rest) {
+    if (!move || move.animation.playState !== "running") return { value: rest, velocity: 0 };
+    const frame = (move.animation.currentTime ?? 0) / (LYRIC_SPRING.step * LYRIC_SPRING.stepsPerFrame * 1000);
+    const index = Math.min(Math.floor(frame), move.path.length - 2);
+    const part = Math.min(frame - index, 1);
+    const [a, b] = [move.path[index], move.path[index + 1]];
+    return {
+        value: a.value + (b.value - a.value) * part,
+        velocity: a.velocity + (b.velocity - a.velocity) * part
+    };
 }
 
 // The highlight stays on the anchor slot and resizes to a wrapped cue on its own spring, which
@@ -159,35 +152,49 @@ function updateLyricHighlight(instant) {
     const wasShown = lyricViewport.classList.contains("has-active-line");
     lyricViewport.classList.toggle("has-active-line", Boolean(current));
     if (!current) return;
-    highlightLineHeight = parseFloat(getComputedStyle(current).minHeight) || current.offsetHeight || 1;
+    const lineHeight = parseFloat(getComputedStyle(current).minHeight) || current.offsetHeight || 1;
     const height = current.getBoundingClientRect().height;
+    const state = getMoveState(highlightMove, highlightHeight);
+    highlightMove?.animation.cancel();
+    highlightMove = null;
+    highlightHeight = height;
+    lyricViewport.style.setProperty("--lyric-highlight-scale", height / lineHeight);
     // A highlight that is fading in starts at its final size.
-    if (instant || !wasShown) snapSpring(highlightSpring, height);
-    else highlightSpring.target = height;
+    if (instant || !wasShown || (Math.abs(state.value - height) < .05 && Math.abs(state.velocity) < 1)) return;
+    highlightMove = playMove(lyricViewport, getSpringPath(state, height, height),
+        (value) => `scaleY(${value / lineHeight})`, { pseudoElement: "::before" });
 }
 
 function scrollToActiveLine(behavior, previousLine = activeLine) {
     const top = getActiveTop();
     const instant = behavior === "instant" || lyricMotion.matches || document.hidden
         || Math.abs(activeLine - previousLine) > LYRIC_MAX_SLIDE;
-    const direction = Math.sign(top - activeTop);
-    const now = performance.now();
-    activeTop = top;
-    lineSprings.forEach((spring, i) => {
-        if (instant) return snapSpring(spring, top);
-        // How many lines this one trails the active cue by, in the direction of the move.
-        const behind = (i - activeLine) * direction;
-        if (behind > 0) {
-            spring.nextTarget = top;
-            spring.nextAt = now + Math.min(behind, LYRIC_STAGGER.lines) * LYRIC_STAGGER.step;
-        } else {
-            spring.target = top;
-            spring.nextTarget = null;
+    const distance = top - activeTop;
+    const direction = Math.sign(distance);
+    const items = lyricList.children;
+    const states = new Map();
+    if (!instant) {
+        const last = Math.min(items.length - 1, activeLine + LYRIC_MOVE_RANGE);
+        for (let i = Math.max(0, activeLine - LYRIC_MOVE_RANGE); i <= last; i++) {
+            states.set(i, getMoveState(lineMoves.get(items[i]), 0));
         }
+    }
+    lineMoves.forEach(({ animation }) => animation.cancel());
+    lineMoves.clear();
+    activeTop = top;
+    // The list jumps to its settled place, and each line starts offset by the same distance, so
+    // nothing appears to move until the lines spring back to an offset of 0.
+    lyricList.style.transform = `translate3d(0, ${-top}px, 0)`;
+    states.forEach(({ value, velocity }, i) => {
+        const start = { value: value + distance, velocity };
+        if (Math.abs(start.value) < .05 && Math.abs(velocity) < 1) return;
+        // How many lines this one trails the active cue by, in the direction of the move.
+        const behind = Math.max(0, (i - activeLine) * direction);
+        const delay = Math.min(behind, LYRIC_STAGGER.lines) * LYRIC_STAGGER.step;
+        lineMoves.set(items[i], playMove(items[i], getSpringPath(start, distance, 0, delay),
+            (offset) => `translate3d(0, ${offset}px, 0)`));
     });
     updateLyricHighlight(instant);
-    applyLyricPositions();
-    if (!instant) startLyricFrames();
 }
 
 function syncLyrics(time, behavior = "auto") {
@@ -216,7 +223,7 @@ function syncLyrics(time, behavior = "auto") {
 // targets leaves the cue-change animation alone.
 function realignActiveLine() {
     const current = lyricList.children[activeLine];
-    const resized = current && Math.abs(current.getBoundingClientRect().height - highlightSpring.target) >= .5;
+    const resized = current && Math.abs(current.getBoundingClientRect().height - highlightHeight) >= .5;
     if (resized || Math.abs(getActiveTop() - activeTop) >= 1) scrollToActiveLine("instant");
 }
 

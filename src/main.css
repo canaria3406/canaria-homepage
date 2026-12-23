@@ -72,7 +72,9 @@ body {
 body::before {
     content: "";
     position: fixed;
-    inset: 0;
+    inset: 0 0 auto;
+    /* A set height, so the glows do not shift when a phone's address bar hides or shows. */
+    height: 100vh;
     z-index: -1;
     background:
         radial-gradient(ellipse 48rem 38rem at 10% 6rem, var(--glow), transparent),
@@ -87,7 +89,8 @@ h2, p, figure {
 .hero {
     --header-offset: 92px; /* Header height and top margin. */
     min-height: calc(100vh - var(--header-offset));
-    min-height: calc(100dvh - var(--header-offset));
+    /* svh, not dvh: dvh changes as a phone's address bar hides or shows, which moves the page mid-scroll. */
+    min-height: calc(100svh - var(--header-offset));
     display: grid;
     grid-template-rows: 1fr auto;
     align-items: center;
@@ -202,7 +205,7 @@ h2, p, figure {
     border-radius: 6px;
     background: var(--tint);
     opacity: 0;
-    /* main.js updates the scale every frame so a wrapped cue's highlight resizes in step with the list. */
+    /* main.js sets the scale and animates to it, so a wrapped cue's highlight resizes in step with the list. */
     transform: scaleY(var(--lyric-highlight-scale, 1));
     transition: opacity .2s ease;
     pointer-events: none;
