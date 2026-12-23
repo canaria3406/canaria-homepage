@@ -9,7 +9,12 @@
     --line: var(--ui-line);
     --surface: #f1f6f8;
     --tint: var(--ui-tint);
-    --project-art-bg: radial-gradient(ellipse, var(--surface), transparent 75%), var(--tint);
+    --project-art-bg: linear-gradient(135deg, rgba(92, 122, 148, .10), rgba(92, 122, 148, .03));
+    --project-art-line: rgba(46, 72, 113, .06);
+    --art-card: rgba(255, 255, 255, .78);
+    --art-card-line: rgba(255, 255, 255, .9);
+    --art-link: #3d6d9e;
+    --art-shadow: 0 1.5cqw 4cqw rgba(46, 72, 113, .14);
     --hover: #d3e7ef;
     --row-hover: rgba(46, 72, 113, .045);
     --line-strong: rgba(64, 106, 145, .36);
@@ -17,10 +22,9 @@
     --video-surface: var(--blue);
     --video-glow: var(--sky);
 
-    /* Clear glass: low-alpha panels over the fixed color field in body::before. */
-    --field-a: rgba(108, 176, 222, .42);
-    --field-b: rgba(142, 158, 232, .30);
-    --field-c: rgba(120, 208, 205, .30);
+    /* Clear glass: low-alpha panels over the fixed glows in body::before. */
+    --glow: rgba(75, 140, 186, .17);
+    --glow-side: rgba(98, 184, 230, .17);
     --ui-glass: rgba(255, 255, 255, .38);
     --ui-panel-bg: linear-gradient(135deg, rgba(255, 255, 255, .50), rgba(255, 255, 255, .20));
     --ui-panel-line: rgba(46, 72, 113, .13);
@@ -38,9 +42,14 @@
     --shadow: 0 24px 65px rgba(32, 34, 40, .56);
     --video-surface: #30343c;
     --video-glow: rgba(145, 157, 179, .25);
-    --field-a: rgba(84, 128, 178, .30);
-    --field-b: rgba(112, 104, 176, .22);
-    --field-c: rgba(66, 138, 146, .20);
+    --project-art-bg: linear-gradient(135deg, rgba(180, 196, 212, .09), rgba(180, 196, 212, .02));
+    --project-art-line: rgba(255, 255, 255, .05);
+    --art-card: rgba(30, 33, 42, .72);
+    --art-card-line: rgba(255, 255, 255, .12);
+    --art-link: #94b8dc;
+    --art-shadow: 0 1.5cqw 4cqw rgba(10, 12, 18, .32);
+    --glow: transparent;
+    --glow-side: rgba(88, 152, 192, .10);
     --ui-glass: rgba(38, 41, 48, .50);
     --ui-panel-bg: linear-gradient(135deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .025));
     --ui-panel-line: rgba(255, 255, 255, .10);
@@ -66,9 +75,8 @@ body::before {
     inset: 0;
     z-index: -1;
     background:
-        radial-gradient(ellipse 50% 60% at 12% 15%, var(--field-a), transparent),
-        radial-gradient(ellipse 48% 62% at 92% 45%, var(--field-b), transparent),
-        radial-gradient(ellipse 55% 50% at 35% 100%, var(--field-c), transparent);
+        radial-gradient(ellipse 48rem 38rem at 10% 6rem, var(--glow), transparent),
+        radial-gradient(ellipse 46% 65% at 96% 58%, var(--glow-side), transparent);
     pointer-events: none;
 }
 
@@ -275,16 +283,15 @@ h2, p, figure {
     display: grid;
     justify-items: center;
     padding: 24px 28px 0;
-    opacity: .8;
+    opacity: .95;
 }
 
-/* 138px pixel art: show it at 2x so the pixels stay even. Phone screens are dense enough for 160px. */
+/* Trimmed to the figure and cut flat at the bottom, so it stands on the panel's edge. */
 .profile-art img {
     display: block;
-    width: 276px;
-    height: auto;
-    margin-bottom: -2px; /* The last pixel row is transparent. */
-    image-rendering: pixelated;
+    width: auto;
+    height: 280px;
+    filter: saturate(.75);
 }
 
 .profile-body {
@@ -354,22 +361,89 @@ h2, p, figure {
     box-shadow: var(--ui-panel-shadow), inset 0 1px 0 var(--ui-panel-inset), inset 0 0 0 100vmax var(--row-hover);
 }
 
+/* A Discord embed made from a link, with ermiana sitting against its side. Everything inside is sized
+   in cqw, so the scene keeps its proportions at any card width. */
 .project-art {
     position: relative;
+    container-type: inline-size;
     width: 100%;
     min-width: 0;
     aspect-ratio: 1870 / 841;
     overflow: hidden;
     border-radius: 14px;
     background: var(--project-art-bg);
+    box-shadow: inset 0 0 0 1px var(--project-art-line);
 }
 
-.project-art img {
+/* The same tweet as the preview on ermiana.canaria.cc. The colored left edge, partly behind her back,
+   is what makes it read as a Discord embed. */
+.art-embed {
     position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
+    top: 2.4cqw;
+    right: 2.4cqw;
+    bottom: 2.4cqw;
+    left: 40.4cqw; /* The character's back rests on this edge; keep .art-character in step. */
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 1.3cqw 2cqw 1.3cqw 4cqw;
+    border: 1px solid var(--art-card-line);
+    border-left: 1cqw solid var(--blue);
+    border-radius: 1.8cqw;
+    background: var(--art-card);
+    box-shadow: var(--art-shadow);
+    color: var(--muted);
+    line-height: 1.3;
+    white-space: nowrap;
+}
+
+.art-title {
+    color: var(--art-link);
+    font-size: 2.9cqw;
+    font-weight: 700;
+}
+
+.art-title small {
+    margin-left: 1.2cqw;
+    color: var(--muted);
+    font-size: 2cqw;
+    font-weight: 400;
+}
+
+.art-text {
+    font-size: 2cqw;
+}
+
+/* Shown whole, never cropped, so its width follows from the height the text leaves. The tint holds its place while it loads. */
+.art-media {
+    display: block;
+    width: 46cqw;
+    height: auto;
+    border-radius: 1.2cqw;
+    background: var(--tint);
+}
+
+.art-foot {
+    display: flex;
+    align-items: center;
+    gap: 1.8cqw;
+    font-size: 1.9cqw;
+}
+
+.art-foot i {
+    margin-right: .7cqw;
+    color: var(--blue);
+}
+
+/* Comes after the embed in the markup, so her hair and cape overlap its edge and leave no gap.
+   The image has an empty margin of about 3% below her, hence the smaller offset. */
+.art-character {
+    position: absolute;
+    left: 2cqw;
+    bottom: 1cqw;
+    width: 43cqw;
+    height: auto;
+    filter: saturate(.75) drop-shadow(0 .5cqw .6cqw rgba(28, 47, 90, .2)); /* Same saturation as the portrait. */
 }
 
 /* Label over title; the arrow is centered on the two lines together. */
@@ -634,21 +708,22 @@ h2, p, figure {
 
     .profile-art {
         position: absolute;
-        right: -8px; /* The image has its own transparent edge. */
+        right: 0;
         bottom: 0;
         padding: 0;
-        opacity: .65;
+        opacity: .85;
     }
 
     .profile-art img {
-        width: 160px;
-        margin-bottom: -1px;
+        /* Narrower on small phones, to stay clear of the longest phrase. */
+        width: clamp(82px, 100vw - 238px, 121px);
+        height: auto;
     }
 
     .profile-body {
         position: relative;
-        /* Right side: keep 214px for the longest phrase (210px), and up to 150px clear for the portrait. */
-        padding: 28px clamp(92px, 100% - 234px, 150px) 18px 20px;
+        /* Right side: keep 186px for the longest phrase (182px), and up to 150px clear for the portrait. */
+        padding: 28px clamp(82px, 100% - 206px, 150px) 18px 20px;
     }
 
     .project-feature {
